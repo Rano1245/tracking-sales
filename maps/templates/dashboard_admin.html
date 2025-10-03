@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Dashboard Admin - Tracking Sales</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+</head>
+<body class="container mt-3">
+  <h2>📍 Dashboard Admin - Tracking Sales</h2>
+  <p>Posisi semua sales + jalur perjalanan + tambah/hapus titik tujuan.</p>
+  <div id="map" style="height: 500px; margin-top: 10px;"></div>
+
+  <!-- Modal input lokasi tujuan -->
+  <div class="modal fade" id="targetModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <form id="targetForm">
+          <div class="modal-header">
+            <h5 class="modal-title">Tambah Lokasi Tujuan</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="lat">
+            <input type="hidden" id="lng">
+            <div class="mb-3">
+              <label class="form-label">Nama Lokasi</label>
+              <input type="text" class="form-control" id="name" required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Deskripsi</label>
+              <textarea class="form-control" id="desc"></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" class="btn btn-primary">Simpan</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    var map = L.map('map').setView([-0.502106, 117.153709], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19
+    }).addTo(map);
+
+    var salesMarkers = {};
+    var salesPolylines = {}; // polyline live per sales
+    var targetMarkers = {};
+    var tempMarker;
+    var modal = new bootstrap.Modal(document.getElementById('targetModal'));
+
+    // 🔹 Update posisi sales (live + polyline)
+    function updateSalesLocations() {
+      fetch("/get-sales-locations/")
+        .then(res => res.json())
+        .then(data => {
+          data.forEach(sales => {
+            var lat = parseFloat(sales.latitude);
+            var lng = parseFloat(sales.longitude);
+            var info = `
+              <b>${sales.name}</b><br>
+              Update: ${sales.timestamp}<br>
+              <button onclick="loadSalesHistory(${sales.id})" class="btn btn-sm btn-info mt-2">Lihat Riwayat</button>
+            `;
+
+            // marker sales
+            if (salesMarkers[sales.id]) {
+              salesMarkers[sales.id].setLatLng([lat, lng]).setPopupContent(info);
+            } else {
+              salesMarkers[sales.id] = L.marker([lat, lng], {icon: L.icon({iconUrl:"https://cdn-icons-png.flaticon.com/512/684/684908.png", iconSize:[25,25]})})
+                .addTo(map).bindPopup(info);
+
+              salesPolylines[sales.id] = L.polyline([], {color: getRandomColor()}).addTo(map);
+            }
+
+            // tambah titik ke polyline live
+            salesPolylines[sales.id].addLatLng([lat, lng]);
+          });
+        });
+    }
+
+    setInterval(updateSalesLocations, 5000);
+    updateSalesLocations();
+
+    // 🔹 Ambil semua target (lokasi tujuan)
+    function loadTargets() {
+      fetch("/get-targets/")
+        .then(res => res.json())
+        .then(data => {
+          data.forEach(target => {
+            if (!targetMarkers[target.id]) {
+              var marker = L.marker([target.latitude, target.longitude], {icon: L.icon({iconUrl:"https://cdn-icons-png.flaticon.com/512/854/854878.png", iconSize:[25,25]})})
+                .addTo(map)
+                .bindPopup(`
+                  <b>${target.name}</b><br>${target.description}<br>
+                  <button onclick="deleteTarget(${target.id})" class="btn btn-sm btn-danger mt-2">Hapus</button>
+                `);
+              targetMarkers[target.id] = marker;
+            }
+          });
+        });
+    }
+    loadTargets();
+
+    // 🔹 Hapus target
+    function deleteTarget(id) {
+      fetch(`/delete-target/${id}/`, {method:"POST"})
+        .then(res => res.json())
+        .then(data => {
+          if (data.status === "success") {
+            alert("Lokasi berhasil dihapus!");
+            if (targetMarkers[id]) {
+              map.removeLayer(targetMarkers[id]);
+              delete targetMarkers[id];
+            }
+          }
+        });
+    }
+
+    // 🔹 Klik peta → modal tambah target
+    map.on('click', function(e) {
+      var lat = e.latlng.lat;
+      var lng = e.latlng.lng;
+      document.getElementById("lat").value = lat;
+      document.getElementById("lng").value = lng;
+
+      if (tempMarker) map.removeLayer(tempMarker);
+      tempMarker = L.marker([lat, lng]).addTo(map)
+        .bindPopup("Lokasi tujuan sementara").openPopup();
+
+      modal.show();
+    });
+
+    // 🔹 Submit form target
+    document.getElementById("targetForm").addEventListener("submit", function(e){
+      e.preventDefault();
+
+      var payload = {
+        name: document.getElementById("name").value,
+        latitude: parseFloat(document.getElementById("lat").value),
+        longitude: parseFloat(document.getElementById("lng").value),
+        description: document.getElementById("desc").value
+      };
+
+      fetch("/add-target-api/", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload)
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === "success") {
+          alert("Lokasi tujuan berhasil ditambahkan!");
+          modal.hide();
+          loadTargets();
+        } else {
+          alert("Gagal menyimpan lokasi.");
+        }
+      });
+    });
+
+    // 🔹 Fungsi random warna polyline
+    function getRandomColor() {
+      return '#' + Math.floor(Math.random()*16777215).toString(16);
+    }
+
+    // 🔹 Ambil riwayat perjalanan sales (full polyline)
+    function loadSalesHistory(salesId) {
+      fetch(`/get-sales-history/${salesId}/`)
+        .then(res => res.json())
+        .then(data => {
+          if (salesPolylines[salesId]) {
+            map.removeLayer(salesPolylines[salesId]);
+          }
+          var coords = data.map(p => [p.lat, p.lng]);
+          salesPolylines[salesId] = L.polyline(coords, {color: 'red'}).addTo(map);
+          map.fitBounds(salesPolylines[salesId].getBounds());
+        });
+    }
+  </script>
+</body>
+</html>

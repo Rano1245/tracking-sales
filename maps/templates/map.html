@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Tracking Sales</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+</head>
+<body>
+  <h2>Halaman Sales - Tracking</h2>
+  <div id="map" style="height: 500px;"></div>
+
+  <script>
+    // Inisialisasi peta (default Samarinda)
+    var map = L.map('map').setView([-0.502106, 117.153709], 13);
+
+    // OpenStreetMap tile
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19
+    }).addTo(map);
+
+    var salesMarker;         // marker sales
+    var salesPath = L.polyline([], {color: 'blue'}).addTo(map); // polyline jalur sales
+    var targetMarkers = {};  // marker tujuan dari admin
+
+    // 🔹 Update target lokasi (titik tujuan admin)
+    function updateTargets() {
+      fetch("/get-targets/")
+        .then(res => res.json())
+        .then(data => {
+          // hapus marker lama
+          for (let id in targetMarkers) {
+            map.removeLayer(targetMarkers[id]);
+          }
+          targetMarkers = {};
+
+          // tambahkan marker baru
+          data.forEach(target => {
+            var marker = L.marker([target.latitude, target.longitude], {
+              icon: L.icon({
+                iconUrl: "https://cdn-icons-png.flaticon.com/512/854/854878.png",
+                iconSize: [25, 25]
+              })
+            })
+              .addTo(map)
+              .bindPopup(`<b>${target.name}</b><br>${target.description}`);
+            targetMarkers[target.id] = marker;
+          });
+        });
+    }
+
+    // Jalankan pertama kali
+    updateTargets();
+    // Update tiap 10 detik
+    setInterval(updateTargets, 10000);
+
+    // 🔹 Lokasi sales (GPS browser)
+    if (navigator.geolocation) {
+      navigator.geolocation.watchPosition(function(position) {
+        var lat = position.coords.latitude;
+        var lng = position.coords.longitude;
+
+        // update marker sales
+        if (salesMarker) {
+          salesMarker.setLatLng([lat, lng]);
+        } else {
+          salesMarker = L.marker([lat, lng], {
+            icon: L.icon({
+              iconUrl: "https://cdn-icons-png.flaticon.com/512/684/684908.png",
+              iconSize: [25, 25]
+            })
+          })
+            .addTo(map)
+            .bindPopup("Lokasi Saya")
+            .openPopup();
+        }
+
+        // tambahkan titik ke polyline
+        salesPath.addLatLng([lat, lng]);
+
+        // kirim ke server
+        fetch("/update-location/", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            sales_id: 1,  // sementara hardcode, nanti ambil dari user login
+            latitude: lat,
+            longitude: lng
+          })
+        });
+      });
+    } else {
+      alert("Browser tidak mendukung GPS!");
+    }
+  </script>
+</body>
+</html>
